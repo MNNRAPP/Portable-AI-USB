@@ -110,6 +110,22 @@ function Test-DownloadedFile {
     return $fileSize -gt $MinSize
 }
 
+# -----------------------------------------------------------------
+# HELPER: Download a file, discarding it if curl reports any failure
+# -----------------------------------------------------------------
+# Never pass --ssl-no-revoke or --ssl-revoke-best-effort here: both let a
+# revoked certificate for the download host be accepted, and the downloaded
+# Ollama engine and AnythingLLM installer are executed afterwards.
+function Invoke-Download {
+    param([string]$Url, [string]$Destination)
+    curl.exe -fL --progress-bar $Url -o $Destination
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item $Destination -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    return $true
+}
+
 # ================================================================
 # START
 # ================================================================
@@ -375,9 +391,9 @@ foreach ($m in $SelectedModels) {
             Write-Host "      Retry attempt $attempt..." -ForegroundColor Yellow
         }
 
-        curl.exe -L --ssl-no-revoke --progress-bar $m.URL -o $dest
+        $downloaded = Invoke-Download -Url $m.URL -Destination $dest
 
-        if (Test-DownloadedFile -Path $dest -MinSize $m.MinBytes) {
+        if ($downloaded -and (Test-DownloadedFile -Path $dest -MinSize $m.MinBytes)) {
             $success = $true
             break
         } elseif (Test-Path $dest) {
@@ -441,9 +457,9 @@ $OllamaDest = "$USB_Drive\ollama\ollama-windows-amd64.zip"
 if (Test-Path "$USB_Drive\ollama\ollama.exe") {
     Write-Host "      Ollama already installed! Skipping..." -ForegroundColor Green
 } else {
-    curl.exe -L --ssl-no-revoke --progress-bar $OllamaURL -o $OllamaDest
+    $ollamaDownloaded = Invoke-Download -Url $OllamaURL -Destination $OllamaDest
 
-    if (Test-Path $OllamaDest) {
+    if ($ollamaDownloaded -and (Test-Path $OllamaDest)) {
         Write-Host "      Extracting Ollama..." -ForegroundColor Yellow
         try {
             Expand-Archive -Path $OllamaDest -DestinationPath "$USB_Drive\ollama" -Force
@@ -477,7 +493,7 @@ if (Test-Path $ExistingApp -PathType Leaf) {
     # Download the installer
     if (-Not (Test-Path $InstallerDest) -or (Get-Item $InstallerDest).Length -lt 10000000) {
         Write-Host "      Downloading installer..." -ForegroundColor Magenta
-        curl.exe -L --ssl-no-revoke --progress-bar $AnythingLLMURL -o $InstallerDest
+        Invoke-Download -Url $AnythingLLMURL -Destination $InstallerDest | Out-Null
     }
 
     if (Test-Path $InstallerDest) {
