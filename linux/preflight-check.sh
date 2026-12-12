@@ -685,6 +685,40 @@ fi
 
 echo ""
 
+# Writes each script to a fresh temp file on the drive and renames it into
+# place, so an existing symlink or file at the destination name is replaced
+# rather than written through. Any failure aborts before the installer runs.
+copy_scripts_to_usb() {
+  local name tmp
+  for name in install.sh install-core.sh preflight-check.sh start-linux.sh; do
+    tmp=$(mktemp "$TARGET_MOUNT/.${name}.XXXXXX") || return 1
+    if ! cat -- "$SCRIPT_DIR/$name" > "$tmp"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+    chmod 755 "$tmp" 2>/dev/null || true
+    if ! mv -fT -- "$tmp" "$TARGET_MOUNT/$name"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  done
+}
+
+# The installer always runs from the trusted SCRIPT_DIR copy, never from the
+# drive, and receives the drive path as its argument.
+launch_installer() {
+  if [[ "$TARGET_MOUNT" != "$SCRIPT_DIR" ]]; then
+    echo -e "  ${YELLOW}Copying setup scripts to USB drive...${NC}"
+    if ! copy_scripts_to_usb; then
+      echo -e "  ${RED}✘  Could not copy setup scripts to ${TARGET_MOUNT}. Installation aborted.${NC}"
+      exit 1
+    fi
+  fi
+  echo -e "  ${GREEN}Launching installer on: ${TARGET_MOUNT}...${NC}"
+  sleep 1
+  bash "$SCRIPT_DIR/install-core.sh" "$TARGET_MOUNT"
+}
+
 # ── Decision gate ─────────────────────────────────────────────
 if (( FAIL_COUNT > 0 )); then
   echo -e "${RED}  ✘  REQUIREMENTS NOT MET — Installation blocked.${NC}"
@@ -701,17 +735,7 @@ elif (( WARN_COUNT > 0 )); then
   read -rp "  Proceed to installation anyway? (yes/no): " CONFIRM
   if [[ "${CONFIRM,,}" == "yes" || "${CONFIRM,,}" == "y" ]]; then
     echo ""
-    if [[ "$TARGET_MOUNT" != "$SCRIPT_DIR" ]]; then
-        echo -e "  ${YELLOW}Copying setup scripts to USB drive...${NC}"
-        cp "$SCRIPT_DIR/install.sh" "$TARGET_MOUNT/"
-        cp "$SCRIPT_DIR/install-core.sh" "$TARGET_MOUNT/"
-        cp "$SCRIPT_DIR/preflight-check.sh" "$TARGET_MOUNT/"
-        cp "$SCRIPT_DIR/start-linux.sh" "$TARGET_MOUNT/"
-        chmod +x "$TARGET_MOUNT/"*.sh 2>/dev/null || true
-    fi
-    echo -e "  ${GREEN}Launching installer on: ${TARGET_MOUNT}...${NC}"
-    sleep 1
-    bash "$TARGET_MOUNT/install-core.sh" "$TARGET_MOUNT"
+    launch_installer
   else
     echo ""
     echo -e "  ${YELLOW}Cancelled. Re-run preflight-check.sh when ready.${NC}"
@@ -724,17 +748,7 @@ else
   read -rp "  Proceed to installation? (yes/no): " CONFIRM
   if [[ "${CONFIRM,,}" == "yes" || "${CONFIRM,,}" == "y" ]]; then
     echo ""
-    if [[ "$TARGET_MOUNT" != "$SCRIPT_DIR" ]]; then
-        echo -e "  ${YELLOW}Copying setup scripts to USB drive...${NC}"
-        cp "$SCRIPT_DIR/install.sh" "$TARGET_MOUNT/"
-        cp "$SCRIPT_DIR/install-core.sh" "$TARGET_MOUNT/"
-        cp "$SCRIPT_DIR/preflight-check.sh" "$TARGET_MOUNT/"
-        cp "$SCRIPT_DIR/start-linux.sh" "$TARGET_MOUNT/"
-        chmod +x "$TARGET_MOUNT/"*.sh 2>/dev/null || true
-    fi
-    echo -e "  ${GREEN}Launching installer on: ${TARGET_MOUNT}...${NC}"
-    sleep 1
-    bash "$TARGET_MOUNT/install-core.sh" "$TARGET_MOUNT"
+    launch_installer
   else
     echo ""
     echo -e "  ${DGRAY}No problem — run install-core.sh whenever you're ready.${NC}"
